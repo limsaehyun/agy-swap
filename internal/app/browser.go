@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -10,16 +12,32 @@ import (
 
 const githubSponsorsURL = "https://github.com/sponsors/aklkbqx"
 
+func validateBrowserURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n\"\\") {
+		return "", errors.New("invalid browser URL")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+		return "", errors.New("browser URL must be a valid https URL")
+	}
+	return u.String(), nil
+}
+
 // openInBrowser hands the link to the system opener as one argument, so a
 // long link reaches the browser whole: no shell, clipboard or line wrap.
 func openInBrowser(_ context.Context, link string) error {
+	safeLink, err := validateBrowserURL(link)
+	if err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
-		return startDetached(exec.Command("open", link))
+		return startDetached(exec.Command("open", "--", safeLink))
 	case "windows":
-		return startDetached(exec.Command("rundll32", "url.dll,FileProtocolHandler", link))
+		return startDetached(exec.Command("rundll32", "url.dll,FileProtocolHandler", safeLink))
 	}
-	return startDetached(exec.Command("xdg-open", link))
+	return startDetached(exec.Command("xdg-open", "--", safeLink))
 }
 
 func (a *Application) openExternalURL(ctx context.Context, link string) error {

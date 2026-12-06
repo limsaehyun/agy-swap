@@ -93,6 +93,14 @@ func unprotectVaultValue(stored string) (string, bool) {
 	return string(dec), len(dec) > 0
 }
 
+func protectVaultValueForPath(_, _, plain string) string {
+	return protectVaultValue(plain)
+}
+
+func unprotectVaultValueForPath(_, _, stored string) (string, bool) {
+	return unprotectVaultValue(stored)
+}
+
 func encodeWindowsVaultBlob(value string) ([]byte, bool) {
 	blob := []byte(value)
 	if len(blob) <= winCredMaxBlobSize {

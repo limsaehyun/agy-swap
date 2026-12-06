@@ -174,13 +174,17 @@ func eligibilityFromLoad(info map[string]any) *eligibilityError {
 // safeGoogleURL returns raw only when it is an https page on google.com,
 // *.google.com, or *.google.
 func safeGoogleURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n\"\\") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme != "https" || u.User != nil {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
-	isGoogleCom := host == "google.com" || strings.HasSuffix(host, ".google.com")
-	isDotGoogle := strings.HasSuffix(host, ".google") && strings.Count(host, ".") >= 1
+	isGoogleCom := host == "google.com" || (strings.HasSuffix(host, ".google.com") && !strings.HasPrefix(host, "."))
+	isDotGoogle := strings.HasSuffix(host, ".google") && len(host) > len(".google") && !strings.HasPrefix(host, ".")
 	if !isGoogleCom && !isDotGoogle {
 		return ""
 	}

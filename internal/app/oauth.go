@@ -49,6 +49,26 @@ func (h *HTTPService) clockSkew() time.Duration {
 	return skew
 }
 
+func checkSafeRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) > 0 {
+		prev := via[len(via)-1]
+		// Refuse redirects on POST requests so OAuth refresh tokens / API payloads are never replayed.
+		if prev.Method == http.MethodPost {
+			return http.ErrUseLastResponse
+		}
+		// Never downgrade https -> http (allow loopback http only for local test servers).
+		if strings.EqualFold(prev.URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			if !isLoopbackHTTPURL(req.URL.String()) {
+				return fmt.Errorf("refusing insecure redirect downgrade to %s", req.URL.Scheme)
+			}
+		}
+	}
+	return nil
+}
+
 func NewHTTPService(errOut io.Writer) *HTTPService {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 32
@@ -64,9 +84,9 @@ func NewHTTPService(errOut io.Writer) *HTTPService {
 	insecureTransport := transport.Clone()
 	insecureTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // explicit user opt-in only
 	return &HTTPService{
-		client:      &http.Client{Transport: transport},
-		dohClient:   &http.Client{Transport: dohTransport},
-		insecure:    &http.Client{Transport: insecureTransport},
+		client:      &http.Client{Transport: transport, CheckRedirect: checkSafeRedirect},
+		dohClient:   &http.Client{Transport: dohTransport, CheckRedirect: checkSafeRedirect},
+		insecure:    &http.Client{Transport: insecureTransport, CheckRedirect: checkSafeRedirect},
 		accountPool: accountTransportPool{maxEntries: defaultAccountTransportPoolCap},
 		errOut:      errOut,
 		oauthURL:    oauthTokenURL,
@@ -135,6 +155,23 @@ func (h *HTTPService) withIsolatedAccount(ctx context.Context) (context.Context,
 	}
 	entry := newAccountTransport(base, h.client.Timeout, false)
 	return context.WithValue(ctx, isolatedAccountTransportKey{}, entry), entry.closeIdle
+}
+
+// doStrictTLS executes request without ever honoring AGY_SWAP_INSECURE_TLS.
+// Used for binary self-updates and installer downloads.
+func (h *HTTPService) doStrictTLS(request *http.Request) (*http.Response, error) {
+	response, err := h.client.Do(request)
+	if err == nil {
+		return response, nil
+	}
+	if h.dohClient != nil && shouldRetryViaDoH(request, err) {
+		if dohClone, cloneErr := cloneRequestForRetry(request); cloneErr == nil {
+			if dohResp, dohErr := h.dohClient.Do(dohClone); dohErr == nil {
+				return dohResp, nil
+			}
+		}
+	}
+	return response, err
 }
 
 func (h *HTTPService) do(request *http.Request) (*http.Response, error) {

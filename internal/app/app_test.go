@@ -1727,8 +1727,8 @@ func TestDescribeVaultFollowsVaultMode(t *testing.T) {
 	paths := testPaths(t)
 	file := filepath.Join(paths.ConfigDir, "vault.json")
 	for mode, want := range map[string]string{
-		"":         file + " (0600, not encrypted); OS credential store read only for older tokens",
-		"file":     file + " (0600, not encrypted)",
+		"":         file + " (0600, AES-256-GCM encrypted); OS credential store read only for older tokens",
+		"file":     file + " (0600, AES-256-GCM encrypted)",
 		"keychain": "OS credential store (AGY_SWAP_VAULT=keychain)",
 		"os":       "OS credential store (AGY_SWAP_VAULT=keychain)",
 	} {
@@ -1758,7 +1758,7 @@ func TestDoctorReportsWhereTokensLive(t *testing.T) {
 	}
 	for _, check := range envelope.Data.Checks {
 		if check.Name == "vault" {
-			if check.Status != "ok" || !strings.Contains(check.Message, "vault.json (0600, not encrypted)") {
+			if check.Status != "ok" || !strings.Contains(check.Message, "vault.json (0600, AES-256-GCM encrypted)") {
 				t.Fatalf("vault check = %+v", check)
 			}
 			return

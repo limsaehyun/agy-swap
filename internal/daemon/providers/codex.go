@@ -265,11 +265,15 @@ func (c *CodexAdapter) BuildIsolatedLaunch(account string, extraArgs []string) (
 		argv = append(argv, extraArgs...)
 		return argv, nil, nil
 	}
-	slug := strings.Trim(safeProfileSlugRE.ReplaceAllString(strings.ToLower(account), "-"), "-")
-	if slug == "" {
+	slug := strings.Trim(safeProfileSlugRE.ReplaceAllString(strings.ToLower(account), "-"), "-.")
+	if slug == "" || strings.Contains(slug, "..") {
 		slug = "default"
 	}
-	codexHome := filepath.Join(c.homeDir, ".codex-homes", slug)
+	homesRoot := filepath.Join(c.homeDir, ".codex-homes")
+	codexHome := filepath.Join(homesRoot, slug)
+	if filepath.Dir(codexHome) != filepath.Clean(homesRoot) {
+		return nil, nil, errors.New("invalid codex account slug")
+	}
 	argv := make([]string, 0, 3+len(extraArgs))
 	argv = append(argv, "env", "CODEX_HOME="+codexHome, "codex")
 	argv = append(argv, extraArgs...)

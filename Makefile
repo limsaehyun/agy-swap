@@ -1,11 +1,13 @@
 VERSION ?= 3.0.2
 BUILD_ID ?= dev
-GOCACHE ?= /tmp/agy-swap-go-cache
+GOCACHE ?= $(shell go env GOCACHE)
 TARGET_DIR ?= $(HOME)/.local/bin
+CODESIGN_IDENTITY ?=
+CODESIGN_IDENTIFIER ?= kr.saehyun.agy-swap
 GOLANGCI_LINT_VERSION ?= v2.14.0
 GOVULNCHECK_VERSION ?= v1.9.0
 
-.PHONY: help status release-check release-notes release-evidence build test race vet lint vuln benchmark tui-smoke qa bump install release-assets publish-homebrew-tap live site-preview site-release site-verify-live site-indexnow media
+.PHONY: help status release-check release-notes release-evidence build test race vet lint vuln benchmark tui-smoke qa bump install release-assets publish-homebrew-tap live site-preview site-release site-verify-live site-indexnow media menubar-build menubar-test menubar-install
 
 help:
 	@echo "Available make targets:"
@@ -37,6 +39,9 @@ endif
 
 build:
 	$(DARWIN_BUILD_ENV) GOCACHE=$(GOCACHE) go build -trimpath -ldflags "-s -w -X main.version=$(VERSION) -X main.buildID=$(BUILD_ID)" -o agy-swap ./cmd/agy-swap
+	@if [ "$(shell uname -s)" = "Darwin" ] && [ -n "$(CODESIGN_IDENTITY)" ]; then \
+		codesign --force --sign "$(CODESIGN_IDENTITY)" --identifier "$(CODESIGN_IDENTIFIER)" ./agy-swap; \
+	fi
 
 install: build
 	mkdir -p $(TARGET_DIR)
@@ -116,3 +121,12 @@ qa:
 	$(MAKE) vet
 	$(MAKE) lint
 	$(MAKE) tui-smoke
+
+menubar-build:
+	cd menubar && swift build --build-system native -c release
+
+menubar-test:
+	cd menubar && swift run --build-system native AgySwapCoreSelfTest
+
+menubar-install:
+	CODESIGN_IDENTITY="$(CODESIGN_IDENTITY)" ./menubar/scripts/install-menubar.sh

@@ -320,25 +320,38 @@ func readTranscriptLine(r *bufio.Reader, maxLen int) (string, error) {
 	}
 }
 
+func hasParentTraversalSegment(rawPath string) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func parseUserInputWithUploads(raw string) (string, []string) {
 	var uploads []string
 	seen := map[string]bool{}
+	addMatch := func(pathMatch string) {
+		trimmed := strings.TrimSpace(pathMatch)
+		if trimmed == "" || hasParentTraversalSegment(trimmed) {
+			return
+		}
+		cleaned := filepath.Clean(trimmed)
+		if cleaned != "" && !seen[cleaned] {
+			seen[cleaned] = true
+			uploads = append(uploads, cleaned)
+		}
+	}
 	for _, m := range handoffAdditionalMetaRE.FindAllStringSubmatch(raw, -1) {
 		for _, pathMatch := range handoffUploadedPathRE.FindAllString(m[1], -1) {
-			cleaned := filepath.Clean(strings.TrimSpace(pathMatch))
-			if cleaned != "" && !seen[cleaned] {
-				seen[cleaned] = true
-				uploads = append(uploads, cleaned)
-			}
+			addMatch(pathMatch)
 		}
 	}
 	if len(uploads) == 0 {
 		for _, pathMatch := range handoffUploadedPathRE.FindAllString(raw, -1) {
-			cleaned := filepath.Clean(strings.TrimSpace(pathMatch))
-			if cleaned != "" && !seen[cleaned] {
-				seen[cleaned] = true
-				uploads = append(uploads, cleaned)
-			}
+			addMatch(pathMatch)
 		}
 	}
 

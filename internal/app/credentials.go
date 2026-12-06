@@ -71,9 +71,10 @@ func (c *Credentials) useFileSessionStore() bool {
 
 // shouldMirrorOSKeyring reports whether file-session operations should also
 // mirror the active OAuth token into the OS keyring (macOS Keychain / Linux
-// Secret Service) so Antigravity IDE processes spawned without WSL_INTEROP=1
-// read the exact same account token. Unit tests running against temporary
-// directories skip OS keyring calls unless AGY_SWAP_MIRROR_OS_KEYRING=1 is set.
+// Secret Service). On macOS, agy CLI and IDE hubs read file-backed sessions via
+// AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and antigravity-keyring-unavailable markers,
+// so mirroring into the shared gemini/antigravity Keychain item is opt-in
+// (AGY_SWAP_MIRROR_OS_KEYRING=1) to prevent repeated Keychain password dialogs.
 func (c *Credentials) shouldMirrorOSKeyring() bool {
 	if c == nil || runtime.GOOS == "windows" {
 		return false
@@ -82,6 +83,9 @@ func (c *Credentials) shouldMirrorOSKeyring() bool {
 	case "1", "true":
 		return true
 	case "0", "false":
+		return false
+	}
+	if runtime.GOOS == "darwin" {
 		return false
 	}
 	if _, isOS := c.backend.(osCredentialBackend); !isOS {

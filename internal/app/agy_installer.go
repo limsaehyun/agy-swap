@@ -293,6 +293,9 @@ func validateAgyDownloadURL(downloadURL, baseURL string) error {
 }
 
 func (a *Application) fetchAgyManifest(ctx context.Context, baseURL, platform string) (agyReleaseManifest, error) {
+	if err := validateSecureEndpointURL(baseURL); err != nil {
+		return agyReleaseManifest{}, fmt.Errorf("invalid Antigravity CLI updater URL: %w", err)
+	}
 	manifestURL := strings.TrimRight(baseURL, "/") + "/manifests/" + platform + ".json"
 	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -300,7 +303,7 @@ func (a *Application) fetchAgyManifest(ctx context.Context, baseURL, platform st
 	if err != nil {
 		return agyReleaseManifest{}, err
 	}
-	resp, err := a.http.do(req)
+	resp, err := a.http.doStrictTLS(req)
 	if err != nil {
 		return agyReleaseManifest{}, fmt.Errorf("could not fetch Antigravity CLI manifest: %w", err)
 	}
@@ -372,7 +375,7 @@ func (a *Application) installAgyCLI(ctx context.Context, customDir string, force
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.http.do(req)
+	resp, err := a.http.doStrictTLS(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download Antigravity CLI: %w", err)
 	}
@@ -413,6 +416,17 @@ func (a *Application) installAgyCLI(ctx context.Context, customDir string, force
 		}
 	}
 	_ = os.Chmod(extractedPath, 0o755)
+
+	if runtime.GOOS == "darwin" && !isLoopbackHTTPURL(baseURL) {
+		if hdr, readErr := readHeaderBytes(extractedPath, 4); readErr == nil && isNativeExecutable(hdr) {
+			verifyCtx, verifyCancel := context.WithTimeout(ctx, 10*time.Second)
+			verifyErr := exec.CommandContext(verifyCtx, "codesign", "--verify", "--strict", extractedPath).Run()
+			verifyCancel()
+			if verifyErr != nil {
+				return nil, fmt.Errorf("downloaded Antigravity CLI failed macOS codesign verification: %w", verifyErr)
+			}
+		}
+	}
 
 	// Atomically replace binaryPath (whether existing binary or session-guard wrapper)
 	// so agy is never deleted before the new executable is safely in place.

@@ -45,7 +45,24 @@ func normalizedReleaseTag(tag string) string {
 	return client.NormalizedReleaseTag(tag)
 }
 
+func validateSecureEndpointURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid endpoint URL %q", raw)
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return nil
+	}
+	if strings.EqualFold(u.Scheme, "http") && isLoopbackHTTPURL(raw) {
+		return nil
+	}
+	return fmt.Errorf("endpoint URL must use https (got %q)", u.Scheme)
+}
+
 func (h *HTTPService) getBytes(ctx context.Context, endpoint string, headers map[string]string, timeout time.Duration, limit int64) ([]byte, int, error) {
+	if err := validateSecureEndpointURL(endpoint); err != nil {
+		return nil, 0, err
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, 0, err
@@ -58,7 +75,7 @@ func (h *HTTPService) getBytes(ctx context.Context, endpoint string, headers map
 	}
 	requestCtx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
-	response, err := h.do(request.WithContext(requestCtx))
+	response, err := h.doStrictTLS(request.WithContext(requestCtx))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -801,7 +818,8 @@ func (a *Application) tryGoToolchainFallback(ctx context.Context, latest, curren
 		// The running .exe cannot be replaced in place; skip the build.
 		return false
 	}
-	if os.Getenv("AGY_SWAP_GO_FALLBACK") != "1" && !isTLSVerifyError(dlErr) {
+	// Require explicit opt-in before building from source without release checksum verification.
+	if os.Getenv("AGY_SWAP_GO_FALLBACK") != "1" {
 		return false
 	}
 	goBin, err := exec.LookPath("go")

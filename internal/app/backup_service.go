@@ -263,11 +263,13 @@ func (a *Application) importBackup(ctx context.Context, path, passphrase string,
 	}
 	if contents.settings != nil {
 		settings := *contents.settings
+		current, err := s.readSettingsUnlocked()
+		if err != nil {
+			return rollback(err)
+		}
+		// Never import machine-local executable paths from a backup (prevents arbitrary binary wrapping/execution).
+		settings.Targets = current.Targets
 		if merge {
-			current, err := s.readSettingsUnlocked()
-			if err != nil {
-				return rollback(err)
-			}
 			// Merge collection metadata, while explicit imported preferences win.
 			for k, v := range current.Aliases {
 				if _, ok := settings.Aliases[k]; !ok {
@@ -282,11 +284,6 @@ func (a *Application) importBackup(ctx context.Context, path, passphrase string,
 			for k, v := range current.Profiles {
 				if _, ok := settings.Profiles[k]; !ok {
 					settings.Profiles[k] = v
-				}
-			}
-			for k, v := range current.Targets {
-				if _, ok := settings.Targets[k]; !ok {
-					settings.Targets[k] = v
 				}
 			}
 			for _, b := range current.Bindings {

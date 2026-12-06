@@ -365,20 +365,40 @@ func (s *Supervisor) dispatchHandoff(
 }
 
 func (s *Supervisor) executeInPlaceHandoff(ctx context.Context, terminalID string, argv []string, labels map[string]string) error {
+	cmdStr, err := formatShellCommandChecked(argv)
+	if err != nil {
+		return err
+	}
 	// Gracefully exit the active CLI back to unix_agent_argv's persistent shell,
 	// then poll GetTerminal until IsIdleShell() before sending the launch command.
-	if term, err := s.hc.GetTerminal(ctx, terminalID); err == nil && !term.IsIdleShell() {
-		// hc send submits Enter automatically; omit trailing "\n" to avoid double-submit.
-		_ = s.hc.Send(ctx, terminalID, "/exit")
-		_ = s.hc.Interrupt(ctx, terminalID)
-		if err := s.waitForIdleShell(ctx, terminalID); err != nil {
-			return err
+	if term, err := s.hc.GetTerminal(ctx, terminalID); err == nil {
+		if !term.IsIdleShell() {
+			// hc send submits Enter automatically; omit trailing "\n" to avoid double-submit.
+			_ = s.hc.Send(ctx, terminalID, "/exit")
+			_ = s.hc.Interrupt(ctx, terminalID)
+			if err := s.waitForIdleShell(ctx, terminalID); err != nil {
+				return err
+			}
+			term, _ = s.hc.GetTerminal(ctx, terminalID)
+		}
+		if isUnsupportedInPlaceShell(term.Foreground.Name) {
+			return fmt.Errorf("in-place shell handoff refused for non-POSIX shell %q", term.Foreground.Name)
 		}
 	}
 	if err := s.hc.SetLabels(ctx, terminalID, labels); err != nil {
 		return err
 	}
-	return s.hc.Send(ctx, terminalID, formatShellCommand(argv))
+	return s.hc.Send(ctx, terminalID, cmdStr)
+}
+
+func isUnsupportedInPlaceShell(proc string) bool {
+	base := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(proc)), "-"))
+	switch base {
+	case "fish", "csh", "tcsh", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Supervisor) waitForIdleShell(ctx context.Context, terminalID string) error {
@@ -700,6 +720,27 @@ func parseFailoverChain(raw string) []string {
 		}
 	}
 	return out
+}
+
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func formatShellCommandChecked(argv []string) (string, error) {
+	if len(argv) == 0 {
+		return "", errors.New("empty launch argv")
+	}
+	for _, arg := range argv {
+		if hasControlChars(arg) {
+			return "", errors.New("launch argument contains ASCII control characters")
+		}
+	}
+	return formatShellCommand(argv), nil
 }
 
 func formatShellCommand(argv []string) string {

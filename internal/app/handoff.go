@@ -65,8 +65,33 @@ var (
 		},
 		{
 			name:        "pem_private_key_truncated",
-			re:          regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{8,})*`),
+			re:          regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n(?:Proc-Type:[^\r\n]*|DEK-Info:[^\r\n]*|[A-Za-z0-9+/=]{8,}))*`),
 			replacement: "[redacted-private-key]",
+		},
+		{
+			name:        "google_oauth_client_secret",
+			re:          regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_\-]{12,}\b`),
+			replacement: "[redacted-secret]",
+		},
+		{
+			name:        "provider_api_tokens",
+			re:          regexp.MustCompile(`\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,}|glpat-[A-Za-z0-9_\-]{16,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_\-]{20,}|SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,})\b`),
+			replacement: "[redacted-secret]",
+		},
+		{
+			name:        "cookie_header",
+			re:          regexp.MustCompile(`(?i)(\b(?:set-cookie|cookie)\s*:\s*)([^\r\n]+)`),
+			replacement: "${1}[redacted-secret]",
+		},
+		{
+			name:        "api_csrf_header",
+			re:          regexp.MustCompile(`(?i)(\b(?:x-api-key|api-key|x-codeium-csrf-token|x-swap-token)\s*[:=]\s*["']?)([^\[\s"'` + "`" + `,;}\]][^\s"'` + "`" + `,;}\]]{7,})`),
+			replacement: "${1}[redacted-secret]",
+		},
+		{
+			name:        "structured_secret_kv",
+			re:          regexp.MustCompile(`(?i)(["']?\b(?:access_token|refresh_token|id_token|client_secret|aws_secret_access_key|gemini_api_key|anthropic_api_key|openai_api_key)\b["']?\s*[:=]\s*["']?)([^\[\s"'` + "`" + `,;}\]][^\s"'` + "`" + `,;}\]]{11,})`),
+			replacement: "${1}[redacted-secret]",
 		},
 		{
 			name:        "google_oauth_access_token",

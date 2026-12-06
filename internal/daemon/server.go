@@ -654,6 +654,27 @@ func writeEnvelope(w http.ResponseWriter, status int, env APIEnvelope) {
 	_ = enc.Encode(env)
 }
 
+func escapeXMLText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '"':
+			b.WriteString("&quot;")
+		case '\'':
+			b.WriteString("&apos;")
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
 // GenerateLaunchAgentPlist emits a ready-to-install macOS LaunchAgent plist XML
 // for `agy-swap serve` (prints to stdout only — never loads via launchctl).
 func GenerateLaunchAgentPlist(binaryPath, homeDir string, port int) string {
@@ -694,5 +715,5 @@ func GenerateLaunchAgentPlist(binaryPath, homeDir string, port int) string {
   <string>%s/swapd.err.log</string>
 </dict>
 </plist>
-`, binaryPath, port, homeDir, logDir, logDir)
+`, escapeXMLText(binaryPath), port, escapeXMLText(homeDir), escapeXMLText(logDir), escapeXMLText(logDir))
 }

@@ -108,18 +108,18 @@ func (v *fileAccountVault) lockPath() string {
 	return v.path + ".lock"
 }
 
-func (v *fileAccountVault) protectValue(plain string) string {
+func (v *fileAccountVault) protectValue(ref, plain string) string {
 	if v.protect != nil {
 		return v.protect(plain)
 	}
-	return protectVaultValue(plain)
+	return protectVaultValueForPath(v.path, ref, plain)
 }
 
-func (v *fileAccountVault) unprotectValue(stored string) (string, bool) {
+func (v *fileAccountVault) unprotectValue(ref, stored string) (string, bool) {
 	if v.unprotect != nil {
 		return v.unprotect(stored)
 	}
-	return unprotectVaultValue(stored)
+	return unprotectVaultValueForPath(v.path, ref, stored)
 }
 
 func (v *fileAccountVault) updateCacheWithPlain(m map[string]string, knownPlain map[string]string) {
@@ -266,7 +266,7 @@ func (v *fileAccountVault) Get(_ context.Context, ref string) (string, bool) {
 	if plain, cached := v.cachedPlain[ref]; cached && plain != "" {
 		return plain, true
 	}
-	plain, ok := v.unprotectValue(val)
+	plain, ok := v.unprotectValue(ref, val)
 	if ok && plain != "" {
 		if v.cachedPlain == nil {
 			v.cachedPlain = make(map[string]string)
@@ -294,7 +294,7 @@ func (v *fileAccountVault) Set(_ context.Context, ref, token string) bool {
 	if err != nil {
 		return false
 	}
-	m[ref] = v.protectValue(token)
+	m[ref] = v.protectValue(ref, token)
 	return v.writeMapWithPlain(m, map[string]string{ref: token}) == nil
 }
 
@@ -330,7 +330,7 @@ func (v *fileAccountVault) SetMany(_ context.Context, entries map[string]string)
 		return results
 	}
 	for ref, token := range valid {
-		m[ref] = v.protectValue(token)
+		m[ref] = v.protectValue(ref, token)
 	}
 	if v.writeMapWithPlain(m, valid) != nil {
 		return results
@@ -496,10 +496,10 @@ func describeVault(v AccountVault) string {
 	switch vault := v.(type) {
 	case *hybridVault:
 		if file, ok := vault.primary.(*fileAccountVault); ok {
-			return file.path + " (0600, not encrypted); OS credential store read only for older tokens"
+			return file.path + " (0600, AES-256-GCM encrypted); OS credential store read only for older tokens"
 		}
 	case *fileAccountVault:
-		return vault.path + " (0600, not encrypted)"
+		return vault.path + " (0600, AES-256-GCM encrypted)"
 	case osAccountVault:
 		return "OS credential store (AGY_SWAP_VAULT=keychain)"
 	}

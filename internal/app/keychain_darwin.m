@@ -18,7 +18,17 @@ static CFMutableDictionaryRef itemQuery(const char *service, const char *account
  return query;
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+// Legacy login.keychain-db ignores LAContext.interactionNotAllowed for ACL/partition
+// prompts; disable legacy user interaction before calling SecItem*.
+static void disableLegacyKeychainPrompts(void) {
+ SecKeychainSetUserInteractionAllowed(false);
+}
+#pragma clang diagnostic pop
+
 int storeSecret(const char *service, const char *account, const void *secret, long size) {
+ disableLegacyKeychainPrompts();
  CFMutableDictionaryRef query = itemQuery(service, account);
  CFDataRef data = CFDataCreate(NULL, secret, size);
  if (!query || !data) { if(query) CFRelease(query); if(data) CFRelease(data); return 0; }
@@ -40,6 +50,7 @@ int storeSecret(const char *service, const char *account, const void *secret, lo
 // item through /usr/bin/security, and a helper identity fails its partition
 // list, which no ACL entry can compensate for.
 int loadSecret(const char *service, const char *account, void **out, long *size) {
+ disableLegacyKeychainPrompts();
  CFMutableDictionaryRef query = itemQuery(service, account);
  if (!query) return 0;
  LAContext *context = [[LAContext alloc] init];
@@ -64,6 +75,7 @@ int loadSecret(const char *service, const char *account, void **out, long *size)
 }
 
 int deleteSecret(const char *service, const char *account) {
+ disableLegacyKeychainPrompts();
  CFMutableDictionaryRef query = itemQuery(service, account);
  if (!query) return 0;
  LAContext *context = [[LAContext alloc] init];

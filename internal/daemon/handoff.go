@@ -19,14 +19,20 @@ var (
 		replacement string
 	}{
 		{regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), "[redacted-private-key]"},
+		{regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n(?:Proc-Type:[^\r\n]*|DEK-Info:[^\r\n]*|[A-Za-z0-9+/=]{8,}))*`), "[redacted-private-key]"},
 		{regexp.MustCompile(`\bya29\.[A-Za-z0-9._\-]{12,}`), "[redacted-secret]"},
 		{regexp.MustCompile(`((?:^|[\s"'` + "`" + `:=(\[,{]))(1//[A-Za-z0-9._\-]{12,})`), "${1}[redacted-secret]"},
 		{regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{20,}\b`), "[redacted-secret]"},
+		{regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_\-]{12,}\b`), "[redacted-secret]"},
 		{regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b`), "[redacted-secret]"},
 		{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b`), "[redacted-secret]"},
 		{regexp.MustCompile(`((?:^|[\s"'` + "`" + `:=(\[,{]))(sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,})\b`), "${1}[redacted-secret]"},
+		{regexp.MustCompile(`\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,}|glpat-[A-Za-z0-9_\-]{16,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_\-]{20,}|SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,})\b`), "[redacted-secret]"},
 		{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), "[redacted-secret]"},
-		{regexp.MustCompile(`(?i)((?:authorization|proxy-authorization)\s*[:=]\s*["']?(?:Bearer|Basic)\s+)([A-Za-z0-9._\-+/=]{8,})`), "${1}[redacted-secret]"},
+		{regexp.MustCompile(`(?i)((?:authorization|proxy-authorization)\s*[:=]\s*["']?(?:Bearer|Basic|Token|ApiKey)\s+)([A-Za-z0-9._\-+/=]{8,})`), "${1}[redacted-secret]"},
+		{regexp.MustCompile(`(?i)(\b(?:set-cookie|cookie)\s*:\s*)([^\r\n]+)`), "${1}[redacted-secret]"},
+		{regexp.MustCompile(`(?i)(\b(?:x-api-key|api-key|x-codeium-csrf-token|x-swap-token)\s*[:=]\s*["']?)([^\[\s"'` + "`" + `,;}\]][^\s"'` + "`" + `,;}\]]{7,})`), "${1}[redacted-secret]"},
+		{regexp.MustCompile(`(?i)(["']?\b(?:access_token|refresh_token|id_token|client_secret|aws_secret_access_key|gemini_api_key|anthropic_api_key|openai_api_key)\b["']?\s*[:=]\s*["']?)([^\[\s"'` + "`" + `,;}\]][^\s"'` + "`" + `,;}\]]{11,})`), "${1}[redacted-secret]"},
 		{regexp.MustCompile(`go-keyring-base64:[A-Za-z0-9+/=_\-]{8,}`), "[redacted-secret]"},
 		{regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`), "[redacted-email]"},
 	}
@@ -196,11 +202,14 @@ func (h *HandoffEngine) WriteBrief(cwd, sourceProvider, targetProvider, goal, te
 	}
 
 	if tail := strings.TrimSpace(terminalTail); tail != "" {
-		if len(tail) > 4096 {
-			tail = tail[len(tail)-4096:]
+		// Redact the full terminal tail BEFORE slicing so secrets crossing the
+		// 4096-byte boundary cannot lose their identifying prefix and leak.
+		redactedTail := RedactHandoffText(tail)
+		if len(redactedTail) > 4096 {
+			redactedTail = redactedTail[len(redactedTail)-4096:]
 		}
 		b.WriteString("## Recent Terminal Context (Redacted)\n\n```text\n")
-		b.WriteString(RedactHandoffText(tail))
+		b.WriteString(RedactHandoffText(redactedTail))
 		b.WriteString("\n```\n\n")
 	}
 

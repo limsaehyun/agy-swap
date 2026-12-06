@@ -5,8 +5,11 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -19,20 +22,64 @@ func credentialContext(parent context.Context, timeout time.Duration) (context.C
 // securityBinary is the code identity that owns the gemini/antigravity item.
 // The agy CLI reads that item by spawning this tool. A partition list admits
 // only the identity that created the item, so this slot stays on /usr/bin/security.
-// The agy-swap vault uses keychainSet instead and never this binary.
+// The agy-swap vault uses encrypted local storage / keychainSet instead.
 var securityBinary = "/usr/bin/security"
 
-// geminiSecurityArgs builds the security(1) call for an action. "set" updates
-// the existing item in place and keeps its access list: adding -A there makes
-// security replace the list, and macOS asks for the keychain password on every
-// such change. Only "create" opens a new item to every application with -A, so
-// Antigravity can read it. "exists" reads attributes only, which never prompts.
-func geminiSecurityArgs(action, token string) []string {
+func geminiSecurityTrustedApps() []string {
+	apps := []string{"/usr/bin/security"}
+	seen := map[string]struct{}{"/usr/bin/security": {}}
+	addIfExists := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if _, dup := seen[p]; dup {
+			return
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			seen[p] = struct{}{}
+			apps = append(apps, p)
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		addIfExists(filepath.Join(home, ".local", "libexec", "agy"))
+		addIfExists(filepath.Join(home, ".local", "bin", "agy"))
+	}
+	return apps
+}
+
+// geminiSecurityStdinCommand builds a single-line command for `/usr/bin/security -i`
+// using hex-encoded `-X` so OAuth tokens never appear in process argv and cannot
+// break quoting. Only "create" sets explicit `-T` trusted apps (never `-A`).
+func geminiSecurityStdinCommand(action, token string) string {
+	encoded := hex.EncodeToString([]byte(token))
 	switch action {
 	case "set":
-		return []string{"add-generic-password", "-U", "-a", "antigravity", "-s", "gemini", "-w", token}
+		return "add-generic-password -U -a antigravity -s gemini -X " + encoded + "\n"
 	case "create":
-		return []string{"add-generic-password", "-a", "antigravity", "-s", "gemini", "-w", token, "-A"}
+		var b strings.Builder
+		b.WriteString("add-generic-password -a antigravity -s gemini -X ")
+		b.WriteString(encoded)
+		for _, appPath := range geminiSecurityTrustedApps() {
+			b.WriteString(" -T ")
+			b.WriteString(securityQuoteArg(appPath))
+		}
+		b.WriteByte('\n')
+		return b.String()
+	default:
+		return ""
+	}
+}
+
+func securityQuoteArg(s string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
+	return `"` + escaped + `"`
+}
+
+func geminiSecurityArgs(action, _ string) []string {
+	switch action {
+	case "set", "create":
+		return []string{"-i"}
 	case "exists":
 		return []string{"find-generic-password", "-a", "antigravity", "-s", "gemini"}
 	case "get":
@@ -45,7 +92,14 @@ func geminiSecurityArgs(action, token string) []string {
 }
 
 func runGeminiSecurity(ctx context.Context, args []string) ([]byte, error) {
+	return runGeminiSecurityWithStdin(ctx, args, "")
+}
+
+func runGeminiSecurityWithStdin(ctx context.Context, args []string, stdin string) ([]byte, error) {
 	command := exec.CommandContext(ctx, securityBinary, args...)
+	if stdin != "" {
+		command.Stdin = strings.NewReader(stdin)
+	}
 	var stdout bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = io.Discard
@@ -89,7 +143,11 @@ func platformCredentialSet(parent context.Context, token string) bool {
 		if _, err := runGeminiSecurity(ctx, geminiSecurityArgs("exists", "")); err == nil {
 			action = "set"
 		}
-		_, err := runGeminiSecurity(ctx, geminiSecurityArgs(action, token))
+		stdinCmd := geminiSecurityStdinCommand(action, token)
+		if stdinCmd == "" {
+			return false
+		}
+		_, err := runGeminiSecurityWithStdin(ctx, geminiSecurityArgs(action, ""), stdinCmd)
 		return err == nil
 	case "linux":
 		command = exec.CommandContext(ctx, "secret-tool", "store", "--label=gemini", "service", "gemini", "username", "antigravity")

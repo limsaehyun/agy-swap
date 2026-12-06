@@ -216,7 +216,7 @@ func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular non-symlink file: %s", filepath.Base(path))
 	}
 	if maxBytes > 0 && info.Size() > maxBytes {
@@ -227,6 +227,13 @@ func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(info, finfo) {
+		return nil, fmt.Errorf("file changed during open: %s", filepath.Base(path))
+	}
 	if maxBytes > 0 {
 		return io.ReadAll(io.LimitReader(f, maxBytes))
 	}

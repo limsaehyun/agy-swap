@@ -57,7 +57,7 @@ func StageHandoffAssetsWithSet(
 	if strings.TrimSpace(home) == "" || strings.TrimSpace(convID) == "" {
 		return replacements, nil, nil, nil, ""
 	}
-	uploadCandidates := collectUploadCandidates(turns)
+	uploadCandidates := collectUploadCandidates(home, cwd, turns)
 	artifactCandidates := collectArtifactCandidates(home, convID, referencedTexts)
 	if len(uploadCandidates) == 0 && len(artifactCandidates) == 0 {
 		return replacements, nil, nil, nil, ""
@@ -140,7 +140,38 @@ func sanitizePatchAlias(alias string) string {
 	return s
 }
 
-func collectUploadCandidates(turns []handoffTurn) []string {
+func findUserUploadedAncestor(cleanPath string) (string, bool) {
+	cur := filepath.Dir(cleanPath)
+	for {
+		if filepath.Base(cur) == ".user_uploaded" {
+			return cur, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+}
+
+func resolveAllowedUploadRoots(home, cwd string) []string {
+	var roots []string
+	for _, raw := range []string{home, cwd} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(raw); err == nil && resolved != "" {
+			roots = append(roots, filepath.Clean(resolved))
+		} else {
+			roots = append(roots, filepath.Clean(raw))
+		}
+	}
+	return roots
+}
+
+func collectUploadCandidates(home, cwd string, turns []handoffTurn) []string {
+	allowedRoots := resolveAllowedUploadRoots(home, cwd)
 	var uploadCandidates []string
 	seenUpload := map[string]bool{}
 	userCount := 0
@@ -150,15 +181,48 @@ func collectUploadCandidates(turns []handoffTurn) []string {
 		}
 		userCount++
 		for _, p := range turns[i].uploads {
-			if seenUpload[p] {
+			if hasParentTraversalSegment(p) {
 				continue
 			}
-			info, err := os.Lstat(p)
+			cleanPath := filepath.Clean(p)
+			if seenUpload[cleanPath] {
+				continue
+			}
+			uploadDir, ok := findUserUploadedAncestor(cleanPath)
+			if !ok {
+				continue
+			}
+			dirInfo, dirErr := os.Lstat(uploadDir)
+			if dirErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+				continue
+			}
+			resolvedUploadDir, evalDirErr := filepath.EvalSymlinks(uploadDir)
+			if evalDirErr != nil {
+				continue
+			}
+			resolvedUploadDir = filepath.Clean(resolvedUploadDir)
+			if len(allowedRoots) > 0 {
+				withinAllowed := false
+				for _, root := range allowedRoots {
+					if isPathWithinRoot(root, resolvedUploadDir) {
+						withinAllowed = true
+						break
+					}
+				}
+				if !withinAllowed {
+					continue
+				}
+			}
+			info, err := os.Lstat(cleanPath)
 			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxStagedMediaBytes {
 				continue
 			}
-			seenUpload[p] = true
-			uploadCandidates = append(uploadCandidates, p)
+			resolvedCand, evalCandErr := filepath.EvalSymlinks(cleanPath)
+			if evalCandErr != nil || !isPathWithinRoot(resolvedUploadDir, resolvedCand) {
+				continue
+			}
+			seenUpload[cleanPath] = true
+			uploadCandidates = append(uploadCandidates, cleanPath)
 			if len(uploadCandidates) >= maxHandoffStagedUploads {
 				return uploadCandidates
 			}
@@ -267,6 +331,22 @@ func collectReferencedScratchCandidates(brainDir, resolvedBrainDir string, refer
 	return out
 }
 
+func isSafeBinaryImageAsset(src string, data []byte) bool {
+	ext := strings.ToLower(filepath.Ext(src))
+	switch ext {
+	case ".png":
+		return bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'})
+	case ".jpg", ".jpeg":
+		return bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF})
+	case ".gif":
+		return bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a"))
+	case ".webp":
+		return len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
+	default:
+		return false
+	}
+}
+
 func writeStagedAssets(
 	candidates []string,
 	dsts []string,
@@ -281,7 +361,20 @@ func writeStagedAssets(
 			delete(replacements, src)
 			continue
 		}
-		if !isLikelyBinaryData(data) {
+		if isLikelyBinaryData(data) {
+			if !isSafeBinaryImageAsset(src, data) {
+				// Never pass unredacted non-image binaries (PDF, ZIP, ELF, NUL/non-UTF-8 text) across accounts.
+				if hasBinaryMagicPrefix(data) {
+					delete(replacements, src)
+					continue
+				}
+				// Replace NUL bytes with spaces (not empty) so word boundaries remain intact for secret redaction.
+				sanitized := strings.ToValidUTF8(string(bytes.ReplaceAll(data, []byte{0}, []byte{' '})), "\uFFFD")
+				redacted := rewriteAndRedactHandoffTextPreservingLayout(sanitized, replacements, set)
+				clean, _ := CanaryScanRendered(redacted, set)
+				data = []byte(clean)
+			}
+		} else {
 			text := decodeTextForRedaction(data)
 			redacted := rewriteAndRedactHandoffTextPreservingLayout(text, replacements, set)
 			clean, _ := CanaryScanRendered(redacted, set)
