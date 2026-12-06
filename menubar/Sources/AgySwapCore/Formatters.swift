@@ -63,20 +63,20 @@ public enum AgySwapFormatter {
 
     public static func menuBarTitle(
         activeAccount: AccountSummary?,
-        staleCount: Int,
+        staleCount: Int = 0,
         compact: Bool
     ) -> String {
+        _ = staleCount
         guard let account = activeAccount else {
-            return staleCount > 0 ? "agy !" : "agy"
+            return "agy"
         }
         let pctPart = percentageText(account.remainingPct)
         if compact {
-            return staleCount > 0 ? "\(pctPart)!" : pctPart
+            return pctPart
         }
         let label = shortDisplayName(for: account)
         let clipped = label.count > 12 ? String(label.prefix(11)) + "…" : label
-        let suffix = staleCount > 0 ? " !" : ""
-        return "\(clipped) \(pctPart)\(suffix)"
+        return "\(clipped) \(pctPart)"
     }
 
     public static func relativeResetText(isoString: String?, now: Date = Date()) -> String? {

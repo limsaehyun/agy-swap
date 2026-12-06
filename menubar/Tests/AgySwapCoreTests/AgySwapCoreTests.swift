@@ -213,8 +213,9 @@ struct AgySwapCoreSelfTest {
     static func testMenuBarTitleAndFormatters() async throws {
         let acc = AccountSummary(slot: 1, email: "sh0071001@gmail.com", active: true, remainingPct: 83.6)
         try expectEqual(AgySwapFormatter.menuBarTitle(activeAccount: acc, staleCount: 0, compact: false), "sh0071001 84%", "standard title")
-        try expectEqual(AgySwapFormatter.menuBarTitle(activeAccount: acc, staleCount: 2, compact: false), "sh0071001 84% !", "stale indicator")
+        try expectEqual(AgySwapFormatter.menuBarTitle(activeAccount: acc, staleCount: 2, compact: false), "sh0071001 84%", "no warning bang in bar title")
         try expectEqual(AgySwapFormatter.menuBarTitle(activeAccount: acc, staleCount: 0, compact: true), "84%", "compact title")
+        try expectEqual(AgySwapFormatter.menuBarTitle(activeAccount: nil, staleCount: 2, compact: false), "agy", "empty account title")
 
         guard let now = AgySwapFormatter.parseISO8601("2026-12-06T08:00:00Z") else {
             throw TestFailure(description: "parseISO8601 failed")

@@ -32,7 +32,11 @@ final class MenuBarViewModel: ObservableObject {
 
     init(client: AgySwapClient = AgySwapClient()) {
         self.client = client
-        self.compactMenuBar = UserDefaults.standard.bool(forKey: "agySwap.compactMenuBar")
+        if UserDefaults.standard.object(forKey: "agySwap.compactMenuBar") == nil {
+            self.compactMenuBar = true
+        } else {
+            self.compactMenuBar = UserDefaults.standard.bool(forKey: "agySwap.compactMenuBar")
+        }
         self.reloadIDEOnSwitch = UserDefaults.standard.bool(forKey: "agySwap.reloadIDEOnSwitch")
         startMonitoring()
         Task { await loadCachedState() }
@@ -65,22 +69,17 @@ final class MenuBarViewModel: ObservableObject {
     }
 
     var menuBarSymbolName: String {
-        if staleSessionCount > 0 {
-            return "exclamationmark.triangle.fill"
-        }
         if let active = activeAccount {
             switch AgySwapFormatter.health(for: active) {
             case .verify, .reauth, .suspended:
-                return "exclamationmark.circle.fill"
+                return "person.crop.circle.badge.exclamationmark"
             case .limited:
                 return "gauge.with.dots.needle.0percent"
-            case .low:
-                return "gauge.with.dots.needle.33percent"
-            case .ready, .unknown:
+            case .low, .ready, .unknown:
                 return "arrow.triangle.2.circlepath.circle.fill"
             }
         }
-        return "arrow.triangle.2.circlepath.circle"
+        return "arrow.triangle.2.circlepath.circle.fill"
     }
 
     // MARK: - Monitoring
