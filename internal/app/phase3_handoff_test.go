@@ -130,6 +130,20 @@ func TestPhase3UnwrapWrapperAndSupervisedEnvAndRelaunchArgs(t *testing.T) {
 	if !strings.Contains(joined, "AGY_SWAP_SKIP_SYNC=1") || !strings.Contains(joined, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1") {
 		t.Fatalf("expected AGY_SWAP_SKIP_SYNC=1 and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, got %v", env)
 	}
+	if !strings.Contains(joined, "AGY_CLI_DISABLE_AUTO_UPDATE=true") {
+		t.Fatalf("expected darwin supervised env to set AGY_CLI_DISABLE_AUTO_UPDATE=true, got %v", env)
+	}
+	envOverride := buildSupervisedAgyEnv([]string{"PATH=/usr/bin", "AGY_CLI_DISABLE_AUTO_UPDATE=false"}, "darwin")
+	if !strings.Contains(strings.Join(envOverride, "\n"), "AGY_CLI_DISABLE_AUTO_UPDATE=false") || strings.Contains(strings.Join(envOverride, "\n"), "AGY_CLI_DISABLE_AUTO_UPDATE=true") {
+		t.Fatalf("expected explicit AGY_CLI_DISABLE_AUTO_UPDATE=false override to be preserved, got %v", envOverride)
+	}
+	envLinux := buildSupervisedAgyEnv([]string{"PATH=/usr/bin"}, "linux")
+	if strings.Contains(strings.Join(envLinux, "\n"), "AGY_CLI_DISABLE_AUTO_UPDATE=") {
+		t.Fatalf("expected linux supervised env not to force AGY_CLI_DISABLE_AUTO_UPDATE, got %v", envLinux)
+	}
+	if !isAgySelfMutatingArgs([]string{"update"}) || !isAgySelfMutatingArgs([]string{"--model", "gemini", "install"}) || isAgySelfMutatingArgs([]string{"--prompt", "update"}) || isAgySelfMutatingArgs([]string{"-c"}) {
+		t.Fatalf("unexpected isAgySelfMutatingArgs classification")
+	}
 
 	argsClean := buildHandoffRelaunchArgs([]string{"--model", "gemini-2.5-pro", "-p", "old prompt"}, "clean-summary", "/tmp/h.md", "conv-1")
 	if strings.Join(argsClean, " ") != "--model gemini-2.5-pro -p Read /tmp/h.md and continue." {

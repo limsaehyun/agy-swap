@@ -445,7 +445,7 @@ func (a *Application) installAgyCLI(ctx context.Context, customDir string, force
 		setupArgs = append(setupArgs, "--dir", targetDir)
 	}
 	setupCmd := exec.CommandContext(setupCtx, binaryPath, setupArgs...)
-	setupCmd.Env = append(os.Environ(), "AGY_SWAP_SKIP_SYNC=1")
+	setupCmd.Env = append(os.Environ(), "AGY_SWAP_SKIP_SYNC=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 	_ = setupCmd.Run()
 	setupCancel()
 

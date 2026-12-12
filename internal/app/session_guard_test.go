@@ -801,3 +801,46 @@ func TestEnsureAgyLauncherGuardPassesHelpAndVersionAfterFlags(t *testing.T) {
 		t.Fatalf("--prompt --help should still delegate to auto-swap, got swap=%q real=%q", string(swapBytes), func() string { b, _ := os.ReadFile(realLog); return string(b) }())
 	}
 }
+
+func TestEnsureAgyLauncherGuardUpgradesPreTCCPinningWrapper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX wrapper test")
+	}
+	app, _, _ := newSessionGuardTestApp(t)
+	binDir := filepath.Join(app.paths.Home, ".local", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyBin := filepath.Join(binDir, "agy")
+	// Shape of v3.0.2 wrapper before macOS TCC pinning & AGY_CLI_DISABLE_AUTO_UPDATE.
+	prePinWrapper := `#!/bin/sh
+# Managed by agy-swap session guard
+real_command="$HOME/.local/libexec/agy"
+reload_marker="/tmp/reload"
+auto_swap_marker="/tmp/auto"
+is_hub=0
+is_meta=0
+export AGY_SWAP_SUPERVISED=0
+export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+"$swap_command" --sync-session
+hub_pid=""
+case "$arg" in
+  acp|conversations|update) ;;
+esac
+`
+	if err := os.WriteFile(agyBin, []byte(prePinWrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app.ensureAgyLauncherGuardForPath(agyBin)
+	upgradedBytes, err := os.ReadFile(agyBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := string(upgradedBytes)
+	if !strings.Contains(upgraded, "AGY_CLI_DISABLE_AUTO_UPDATE") || !strings.Contains(upgraded, "resolve_pinned_command") {
+		t.Fatalf("expected wrapper to upgrade with macOS TCC pinning guard, got:\n%s", upgraded)
+	}
+	if len(upgradedBytes) >= 8192 {
+		t.Fatalf("wrapper script size %d must stay below 8192-byte readHeaderBytes window", len(upgradedBytes))
+	}
+}

@@ -130,7 +130,7 @@ func signalRunningIDEHubs() {
 	if uid := os.Getuid(); uid >= 0 {
 		args = append(args, "-u", strconv.Itoa(uid))
 	}
-	args = append(args, "-f", `(\.agy\.real|libexec/agy).*--hub`)
+	args = append(args, "-f", `(\.agy\.real|libexec/agy|agy-versions/[^/]+/agy).*--hub`)
 	_ = exec.CommandContext(ctx, pkillBin, args...).Run()
 }
 

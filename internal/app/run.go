@@ -328,8 +328,13 @@ func (a *Application) cmdRunNow(ctx context.Context, opts extendedOptions, posit
 	// For supervised agy runs, unwrap any agy-swap session-guard shell wrapper so
 	// we spawn the real binary directly with AGY_SWAP_SKIP_SYNC=1 and
 	// AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, never injecting --dangerously-skip-permissions.
-	if s.autoSwapActive && s.isAgyTarget {
-		s.execPath = unwrapManagedAgyBinary(a.paths.Home, path)
+	if s.isAgyTarget {
+		if s.autoSwapActive {
+			s.execPath = unwrapManagedAgyBinary(a.paths.Home, path)
+		}
+		if !isAgySelfMutatingArgs(opts.RunArgs) {
+			s.execPath = pinImmutableAgyBinary(s.execPath)
+		}
 	}
 
 	// Let the foreground child own SIGINT directly while forwarding cancellation
@@ -462,6 +467,9 @@ func (a *Application) runManagedChildSession(ctx context.Context, l managedLaunc
 		cmd := exec.Command(execPath, args...)
 		if watchQuota {
 			cmd.Env = buildSupervisedAgyEnv(os.Environ(), runtime.GOOS)
+		} else if runtime.GOOS == "darwin" && isRealAgyBinary(execPath) && !isAgySelfMutatingArgs(args) && !envHasNonEmpty(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE") {
+			env := withoutEnvKey(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE")
+			cmd.Env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 		}
 		return cmd
 	}

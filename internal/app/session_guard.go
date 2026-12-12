@@ -525,7 +525,8 @@ func buildAgyLauncherScriptForPathsWithAutoSwap(realCommand, preferredSwapComman
 	skipPermsCase := ""
 	skipPermsInit := ""
 	autoExecBlock := `    exec "$swap_command" run --auto-swap -- "$@"`
-	execBlock := `"$real_command" "$@"`
+	execBlock := `resolve_pinned_command
+"$exec_command" "$@"`
 	if skipPermsByDefault {
 		skipPermsInit = "\nhas_skip_perms=0"
 		skipPermsCase = `
@@ -537,10 +538,11 @@ func buildAgyLauncherScriptForPathsWithAutoSwap(realCommand, preferredSwapComman
       exec "$swap_command" run --auto-swap -- --dangerously-skip-permissions "$@"
     fi
     exec "$swap_command" run --auto-swap -- "$@"`
-		execBlock = `if [ "$is_subcmd" -eq 1 ] || [ "${AGY_NORMAL_MODE:-0}" = "1" ] || [ "$has_skip_perms" -eq 1 ]; then
-  "$real_command" "$@"
+		execBlock = `resolve_pinned_command
+if [ "$is_subcmd" -eq 1 ] || [ "${AGY_NORMAL_MODE:-0}" = "1" ] || [ "$has_skip_perms" -eq 1 ]; then
+  "$exec_command" "$@"
 else
-  "$real_command" --dangerously-skip-permissions "$@"
+  "$exec_command" --dangerously-skip-permissions "$@"
 fi`
 	}
 	return `#!/bin/sh
@@ -567,6 +569,7 @@ if [ ! -x "$swap_command" ]; then
 fi
 is_hub=0` + skipPermsInit + `
 is_subcmd=0
+is_self_mutating=0
 is_meta=0
 expect_val=0
 checked_pos=0
@@ -600,6 +603,9 @@ for arg in "$@"; do
         case "$arg" in
           acp|agent|agents|auth|changelog|config|conversations|help|install|login|logout|mcp|mic-serve|models|plugin|plugins|remote-control|update)
             is_subcmd=1
+            if [ "$arg" = "update" ] || [ "$arg" = "install" ]; then
+              is_self_mutating=1
+            fi
             ;;
         esac
       fi
@@ -618,6 +624,38 @@ if [ "${AGY_SWAP_SKIP_SYNC:-0}" != "1" ] && [ -n "$swap_command" ] && [ -x "$swa
   "$swap_command" --sync-session >/dev/null 2>&1 || true
 fi
 export AGY_CLI_FORCE_FILE_TOKEN_STORAGE="${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}"
+os_name="$(uname -s 2>/dev/null || true)"
+if [ "$is_self_mutating" -eq 0 ] && [ "$os_name" = "Darwin" ]; then
+  export AGY_CLI_DISABLE_AUTO_UPDATE="${AGY_CLI_DISABLE_AUTO_UPDATE:-true}"
+fi
+exec_command="$real_command"
+resolve_pinned_command() {
+  exec_command="$real_command"
+  if [ "$is_self_mutating" -eq 1 ] || [ "$os_name" != "Darwin" ] || [ ! -f "$real_command" ]; then
+    return 0
+  fi
+  pin_key="$(/usr/bin/stat -L -f '%i-%z-%m' "$real_command" 2>/dev/null || true)"
+  if [ -z "$pin_key" ]; then
+    return 0
+  fi
+  pin_dir="${real_command}-versions/${pin_key}"
+  pinned_bin="${pin_dir}/agy"
+  if [ -x "$pinned_bin" ]; then
+    exec_command="$pinned_bin"
+    return 0
+  fi
+  if mkdir -p "$pin_dir" 2>/dev/null; then
+    pin_tmp="${pin_dir}/.agy.tmp.$$"
+    if /bin/cp -c "$real_command" "$pin_tmp" 2>/dev/null; then
+      chmod 755 "$pin_tmp" 2>/dev/null || true
+      ln "$pin_tmp" "$pinned_bin" 2>/dev/null || true
+    fi
+    rm -f "$pin_tmp" 2>/dev/null || true
+  fi
+  if [ -x "$pinned_bin" ]; then
+    exec_command="$pinned_bin"
+  fi
+}
 if [ "$is_hub" -eq 1 ]; then
   stopping=0
   hub_pid=""
@@ -626,7 +664,8 @@ if [ "$is_hub" -eq 1 ]; then
   trap 'stopping=1; if [ -n "$hub_pid" ]; then kill -TERM "$hub_pid" 2>/dev/null || true; wait "$hub_pid" 2>/dev/null || true; fi; exit 0' TERM INT HUP
   while [ "$stopping" -eq 0 ]; do
     marker_before="$(cat "$reload_marker" 2>/dev/null || true)"
-    "$real_command" "$@" &
+    resolve_pinned_command
+    "$exec_command" "$@" &
     hub_pid=$!
     wait "$hub_pid"
     status=$?
@@ -800,6 +839,7 @@ func (a *Application) ensureAgyLauncherGuardForPathLocked(agyBin string) {
 		if writeLauncherWrapper(agyBin, []byte(script)) == nil {
 			syncAgyBinarySidecar(agyBin)
 		}
+		pruneUnusedPinnedAgyVersions(resolved, defaultPinnedAgyKeepCount, defaultPinnedAgyMinAge)
 		return
 	}
 
@@ -826,6 +866,7 @@ func (a *Application) ensureAgyLauncherGuardForPathLocked(agyBin string) {
 			return
 		}
 		syncAgyBinarySidecar(agyBin)
+		pruneUnusedPinnedAgyVersions(libexecBin, defaultPinnedAgyKeepCount, defaultPinnedAgyMinAge)
 		return
 	}
 
@@ -833,8 +874,13 @@ func (a *Application) ensureAgyLauncherGuardForPathLocked(agyBin string) {
 	if !strings.HasPrefix(text, "#!") || (!strings.Contains(text, ".local/libexec/agy") && !strings.Contains(text, "Managed by agy-swap session guard")) {
 		return
 	}
-	if strings.Contains(text, "--sync-session") && strings.Contains(text, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE") && !strings.Contains(text, "WSL_INTEROP") && strings.Contains(text, "hub_pid") && strings.Contains(text, "reload_marker=") && strings.Contains(text, "auto_swap_marker=") && strings.Contains(text, "AGY_SWAP_SUPERVISED") && strings.Contains(text, "conversations") && !strings.Contains(text, "skip_perms_default=") && strings.Contains(text, "is_hub=0") && strings.Contains(text, "is_meta=0") && !strings.Contains(text, "python3 -") {
+	if strings.Contains(text, "--sync-session") && strings.Contains(text, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE") && !strings.Contains(text, "WSL_INTEROP") && strings.Contains(text, "hub_pid") && strings.Contains(text, "reload_marker=") && strings.Contains(text, "auto_swap_marker=") && strings.Contains(text, "AGY_SWAP_SUPERVISED") && strings.Contains(text, "conversations") && !strings.Contains(text, "skip_perms_default=") && strings.Contains(text, "is_hub=0") && strings.Contains(text, "is_meta=0") && !strings.Contains(text, "python3 -") && strings.Contains(text, "AGY_CLI_DISABLE_AUTO_UPDATE") && strings.Contains(text, "resolve_pinned_command") {
 		syncAgyBinarySidecar(agyBin)
+		pruneTarget := extractWrapperRealCommand(text)
+		if pruneTarget == "" {
+			pruneTarget = defaultLibexec
+		}
+		pruneUnusedPinnedAgyVersions(pruneTarget, defaultPinnedAgyKeepCount, defaultPinnedAgyMinAge)
 		return
 	}
 	if existingReal := extractWrapperRealCommand(text); existingReal != "" {
@@ -849,6 +895,11 @@ func (a *Application) ensureAgyLauncherGuardForPathLocked(agyBin string) {
 	if writeLauncherWrapper(agyBin, []byte(script)) == nil {
 		syncAgyBinarySidecar(agyBin)
 	}
+	pruneTarget := realRef
+	if pruneTarget == "" {
+		pruneTarget = defaultLibexec
+	}
+	pruneUnusedPinnedAgyVersions(pruneTarget, defaultPinnedAgyKeepCount, defaultPinnedAgyMinAge)
 }
 
 func writeExecutableAtomically(path string, data []byte) error {

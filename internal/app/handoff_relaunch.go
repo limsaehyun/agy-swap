@@ -35,14 +35,57 @@ func unwrapManagedAgyBinary(home, candidate string) string {
 	return candidate
 }
 
+func envHasNonEmpty(env []string, key string) bool {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) && strings.TrimSpace(strings.TrimPrefix(entry, prefix)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isAgySelfMutatingArgs reports whether the first positional subcommand in
+// args is `update` or `install`, which must run against the unpinned real
+// binary without forcing AGY_CLI_DISABLE_AUTO_UPDATE=true.
+func isAgySelfMutatingArgs(args []string) bool {
+	expectVal := false
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if expectVal {
+			expectVal = false
+			continue
+		}
+		switch arg {
+		case "--add-dir", "--agent", "--conversation", "--effort", "--input-format", "--json-schema", "--log-file", "--mode", "--model", "--output-format", "--print", "-p", "--prompt", "--print-timeout", "--project", "--prompt-interactive", "-i", "--resume", "-r", "--settings":
+			expectVal = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return arg == "update" || arg == "install"
+	}
+	return false
+}
+
 // buildSupervisedAgyEnv constructs a clean child environment for direct `agy`
 // execution: forces file token storage via the official agy 1.5.18 variable,
 // marks the process as supervised to prevent wrapper re-entry, disables nested
-// wrapper sync, and removes inherited WSL_INTEROP on macOS.
+// wrapper sync, removes inherited WSL_INTEROP on macOS, and disables background
+// auto-update on macOS unless explicitly overridden (prevents unlinking live
+// Mach-O executables and breaking proc_pidpath() / TCC).
 func buildSupervisedAgyEnv(base []string, goos string) []string {
 	env := append([]string(nil), base...)
 	if goos == "darwin" {
 		env = withoutEnvKey(env, "WSL_INTEROP")
+		if !envHasNonEmpty(env, "AGY_CLI_DISABLE_AUTO_UPDATE") {
+			env = withoutEnvKey(env, "AGY_CLI_DISABLE_AUTO_UPDATE")
+			// agy only honors literal "true" (not "1") for AGY_CLI_DISABLE_AUTO_UPDATE.
+			env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+		}
 	}
 	env = withoutEnvKey(env, "AGY_SWAP_SKIP_SYNC")
 	env = withoutEnvKey(env, "AGY_SWAP_SUPERVISED")

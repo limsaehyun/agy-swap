@@ -171,6 +171,9 @@ func (a *Application) checkLauncherGuards(add func(name, status, message string)
 		if strings.Contains(text, "WSL_INTEROP") {
 			warnings = append(warnings, agyBin+" still uses legacy WSL_INTEROP=1; run 'agy-swap --sync-session' to upgrade to AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
 		}
+		if runtime.GOOS == "darwin" && (!strings.Contains(text, "AGY_CLI_DISABLE_AUTO_UPDATE") || !strings.Contains(text, "resolve_pinned_command")) {
+			warnings = append(warnings, agyBin+" is missing macOS TCC update-pinning guard; run 'agy-swap --sync-session' to upgrade")
+		}
 		if strings.Contains(text, "--dangerously-skip-permissions") {
 			warnings = append(warnings, agyBin+" injects --dangerously-skip-permissions by default; set AGY_NORMAL_MODE=1 or remove the flag for tighter safety")
 		}

@@ -41,6 +41,10 @@ func (a *Application) newLoginCommand(ctx context.Context) *exec.Cmd {
 	}
 	if runtime.GOOS == "darwin" {
 		baseEnv = withoutEnvKey(baseEnv, "WSL_INTEROP")
+		if !envHasNonEmpty(baseEnv, "AGY_CLI_DISABLE_AUTO_UPDATE") {
+			baseEnv = withoutEnvKey(baseEnv, "AGY_CLI_DISABLE_AUTO_UPDATE")
+			baseEnv = append(baseEnv, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+		}
 	}
 	baseEnv = append(baseEnv, "AGY_SWAP_SKIP_SYNC=1", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
 	cmd.Env = baseEnv
